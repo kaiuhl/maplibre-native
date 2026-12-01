@@ -164,6 +164,7 @@ RenderTarget::DrapeCoverage RenderTarget::computeDrapeCoverage(RenderOrchestrato
             return;
         }
         coverage.totalGroups++;
+        const bool aboveSplit = parameters.drapeSplit && parameters.drapeSplit->isAbove(layerGroup.getLayerIndex());
         bool haveExactOrDescendant = false;
         std::optional<UnwrappedTileID> bestAncestor;
         std::size_t groupContents = 0;
@@ -174,6 +175,7 @@ RenderTarget::DrapeCoverage RenderTarget::computeDrapeCoverage(RenderOrchestrato
             const UnwrappedTileID unwrapped = drawable.getTileID()->toUnwrapped();
             const bool overlaps = PaintParameters::tilesOverlap(unwrapped, *drapeTileID);
             if (overlaps) {
+                coverage.aboveSplit = coverage.aboveSplit || aboveSplit;
                 // Key on the COVERING TILE id, NOT the drawable-instance id. A tile's
                 // drawables are rebuilt with fresh ids on every bucket update, fade
                 // transition and reload, so a drawable-id hash churned every frame during
@@ -260,22 +262,6 @@ RenderTarget::DrapeCoverage RenderTarget::computeDrapeCoverage(RenderOrchestrato
         coverage.groups.push_back({layerGroup.getLayerIndex(), deficit, groupContents});
     });
     return coverage;
-}
-
-bool RenderTarget::drawsAboveSplit(RenderOrchestrator& orchestrator, const PaintParameters& parameters) const {
-    bool draws = false;
-    orchestrator.visitLayerGroups([&](LayerGroupBase& layerGroup) {
-        if (draws || layerGroup.getType() != LayerGroupBase::Type::TileLayerGroup ||
-            !layerGroup.shouldRenderToTerrain() || !parameters.drapeSplit->isAbove(layerGroup.getLayerIndex())) {
-            return;
-        }
-        static_cast<TileLayerGroup&>(layerGroup).visitDrawables([&](const gfx::Drawable& drawable) {
-            draws = draws ||
-                    (drawable.getEnabled() && drawable.getTileID() &&
-                     PaintParameters::tilesOverlap(drawable.getTileID()->toUnwrapped(), *drapeTileID));
-        });
-    });
-    return draws;
 }
 
 void RenderTarget::renderDrapedLayerGroups(RenderOrchestrator& orchestrator,
@@ -462,7 +448,7 @@ RenderTarget::RenderResult RenderTarget::render(RenderOrchestrator& orchestrator
         renderPass(*offscreenTexture, backgroundColor, orchestrator, renderTree, parameters, DrapeSide::All);
     } else {
         renderPass(*offscreenTexture, backgroundColor, orchestrator, renderTree, parameters, DrapeSide::Below);
-        if (!drawsAboveSplit(orchestrator, parameters)) {
+        if (!bakedCoverage.aboveSplit) {
             overlayTexture.reset();
         } else {
             if (!overlayTexture) {

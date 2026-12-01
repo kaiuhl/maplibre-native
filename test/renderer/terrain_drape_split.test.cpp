@@ -7,6 +7,7 @@
 #include <mln/layermanager/layer_manager.hpp>
 #include <mln/map/camera.hpp>
 #include <mln/map/map_options.hpp>
+#include <mln/renderer/renderer.hpp>
 #include <mln/renderer/terrain_drape_split.hpp>
 #include <mln/style/layers/custom_layer.hpp>
 #include <mln/style/layers/fill_layer.hpp>
@@ -22,8 +23,11 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -353,6 +357,7 @@ TEST(TerrainDrapeSplit, SplittingWithNothingDrawnBetweenKeepsThePicture) {
         layer->setSplitsTerrainDrape(true);
         const auto halves = test.render();
         ASSERT_GT(halves.overlays, 0);
+        ASSERT_EQ(test.renderOnce().targets, 0) << "still baking";
         std::size_t blue = 0, differing = 0;
         for (uint32_t y = 0; y < 256; ++y) {
             for (uint32_t x = 0; x < 256; ++x) {
@@ -415,6 +420,49 @@ TEST(TerrainDrapeSplit, AHiddenLayerDoesNotSplit) {
     EXPECT_TRUE(isNear(west(frame), redInk));
     EXPECT_TRUE(isNear(east(frame), blueInk));
     EXPECT_EQ(frame.overlays, 0);
+}
+
+// Memory given back makes every target again, and a tile in view draws the new ones' textures, not
+// the half or the whole it had baked before.
+TEST(TerrainDrapeSplit, TargetsMadeAgainAreTheOnesDrawn) {
+    SplitTest test(makeStyle("rgba(0, 0, 255, 0.5)"));
+    auto* layer = test.add("nothing", nothing, true);
+    const std::array<int, 3> purple{127, 0, 128};
+    EXPECT_TRUE(isNear(east(test.render()), purple));
+    for (const bool splits : {false, true, false}) {
+        test.frontend.getRenderer()->reduceMemoryUse();
+        layer->setSplitsTerrainDrape(splits);
+        const auto frame = test.render();
+        EXPECT_TRUE(isNear(west(frame), redInk)) << splits;
+        EXPECT_TRUE(isNear(east(frame), purple)) << splits;
+    }
+}
+
+// A budget that bakes a few targets a frame turns the split on and off over several, and in every
+// one of them a tile is whole: baked one way, or the other.
+TEST(TerrainDrapeSplit, NoTileShowsHalfASplitWhileBakesAreDeferred) {
+    SplitTest test(makeStyle("rgba(0, 0, 255, 0.5)"), /*hills=*/false, /*pitch=*/75);
+    test.map.setTerrainLoadMode(TerrainLoadMode::Performance);
+    auto* layer = test.add("nothing", nothing, false);
+    const auto whole = test.render();
+    bool deferred = false;
+    for (const bool splits : {true, false}) {
+        layer->setSplitsTerrainDrape(splits);
+        int targets = 0;
+        for (int i = 0; i < 6; ++i) {
+            const auto frame = test.renderOnce();
+            deferred = deferred || (targets > 0 && frame.targets > 0);
+            targets += frame.targets;
+            std::size_t differing = 0;
+            for (uint32_t y = 0; y < 256; ++y) {
+                for (uint32_t x = 0; x < 256; ++x) {
+                    differing += !isNear(at(frame.image, x, y), at(whole.image, x, y));
+                }
+            }
+            EXPECT_LT(differing, 100u) << splits << " frame " << i;
+        }
+    }
+    EXPECT_TRUE(deferred) << "every target was baked in one frame, of " << whole.targets;
 }
 
 // Removing the splitting layer, the trail's data, or the terrain itself with overlays baked.

@@ -190,6 +190,13 @@ The terrain system consists of several key components:
    - A content-hash render cache (`RenderTarget::DrapeCoverage`) skips
      re-rendering a target whose draped content, zoom, and evaluated properties
      are unchanged, so panning does not re-render every drape every frame
+   - A custom layer that draws on the terrain covers everything draped. One that sets
+     `splitsTerrainDrape` splits the drape there (`terrain::DrapeSplit`): draped layers
+     above it are baked into a second texture per target, only where they have a tile,
+     and the mesh is drawn again with those over the custom layers at the split
+     (`RenderTerrain::prepareOverlay`, `bindDrape`). Both textures of a target are baked
+     together, so a tile never shows half of a split; with no split there is one
+     texture and one pass
 
 5. **Terrain tile cover** (`RenderTerrain::expandToDeepestCover`,
    `util::frustumCull`, `DEMElevationProvider`)

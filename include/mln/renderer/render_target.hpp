@@ -136,8 +136,6 @@ protected:
                     const RenderTree&,
                     PaintParameters&,
                     DrapeSide);
-    /// Whether a draped layer above the split has anything to draw into this target.
-    bool drawsAboveSplit(RenderOrchestrator&, const PaintParameters&) const;
 
     /// What the draped layers would currently render into this target: how well
     /// they cover it, and a signature of the exact content
@@ -173,6 +171,8 @@ protected:
         uint64_t drapedPaintEpoch = 0;
         /// PaintParameters::drapeSplitSignature: which groups go in the overlay.
         std::size_t splitSignature = 0;
+        /// Whether a draped layer above the split has a tile here, so the bake has an overlay.
+        bool aboveSplit = false;
 
         bool sameContentAs(const DrapeCoverage& other) const {
             return totalGroups == other.totalGroups && contentHash == other.contentHash && zoom == other.zoom &&

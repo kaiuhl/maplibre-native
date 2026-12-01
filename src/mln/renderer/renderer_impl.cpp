@@ -724,10 +724,8 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
     }
     drawableTargetsPass();
     if (auto* terrain = orchestrator.getRenderTerrain()) {
-        terrain->bindOverlay(texturePool);
-    }
-    // Terrain depth pass for symbol occlusion (sampled by calculate_visibility)
-    if (auto* terrain = orchestrator.getRenderTerrain()) {
+        terrain->bindDrape(texturePool);
+        // Terrain depth pass for symbol occlusion (sampled by calculate_visibility)
         terrain->renderDepth(orchestrator, renderTree, parameters);
     }
     commonClearPass();

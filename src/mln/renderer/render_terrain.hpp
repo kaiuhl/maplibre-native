@@ -520,9 +520,9 @@ public:
                         const TexturePool&,
                         const std::optional<terrain::DrapeSplit>&);
 
-    /// Texture the overlay pass with the targets' overlays, once this frame's have been baked; a
-    /// tile whose target has none is not drawn.
-    void bindOverlay(const TexturePool&);
+    /// Texture the surface with the targets' drapes and the overlay pass with their overlays, once
+    /// this frame's have been baked; a tile whose target has no overlay is not drawn again.
+    void bindDrape(const TexturePool&);
 
     /// The overlay pass's drawables, or null for no pass. Not part of the orchestrator: drawn by
     /// Renderer::Impl ahead of the first layer group at or above getOverlayIndex.
@@ -585,7 +585,6 @@ private:
     // layer group's drawable order.
     LayerGroupBasePtr overlayLayerGroup;
     std::unique_ptr<TerrainLayerTweaker> overlayTweaker;
-    std::unordered_map<OverscaledTileID, gfx::Drawable*> overlayDrawables;
     std::shared_ptr<gfx::VertexAttributeArray> overlayVertices;
     std::shared_ptr<gfx::IndexVectorBase> overlayIndices;
     int32_t overlayIndex = 0;
