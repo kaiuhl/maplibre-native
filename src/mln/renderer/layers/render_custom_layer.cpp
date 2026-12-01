@@ -84,6 +84,10 @@ RenderCustomLayer::~RenderCustomLayer() {
     }
 }
 
+bool RenderCustomLayer::splitsTerrainDrape() const {
+    return impl(baseImpl).splitsTerrainDrape;
+}
+
 void RenderCustomLayer::evaluate(const PropertyEvaluationParameters&) {
     passes = RenderPass::Translucent;
     // It is fine to not update `evaluatedProperties`, as `baseImpl` should never be updated for this layer.

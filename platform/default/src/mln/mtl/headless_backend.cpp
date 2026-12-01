@@ -24,7 +24,13 @@ public:
 
     ~HeadlessRenderableResource() noexcept override = default;
 
-    void bind() override { offscreenTexture->getResource<RenderableResource>().bind(); }
+    void bind() override {
+        // A custom layer binds the default renderable again once it has drawn. Binding starts a
+        // command buffer, so within a frame that would drop the frame's own, uncommitted.
+        if (!getCommandBuffer()) {
+            offscreenTexture->getResource<RenderableResource>().bind();
+        }
+    }
 
     void swap() override { offscreenTexture->getResource<RenderableResource>().swap(); }
 

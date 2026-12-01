@@ -12,6 +12,8 @@ class Texture2D;
 class OffscreenTexture final : public gfx::OffscreenTexture {
 public:
     OffscreenTexture(Context&, Size size, gfx::TextureChannelDataType type, bool depth, bool stencil);
+    /// Draws with `depthOwner`'s depth and stencil textures
+    OffscreenTexture(Context&, OffscreenTexture& depthOwner, gfx::TextureChannelDataType type);
 
     bool isRenderable() override;
 

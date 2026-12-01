@@ -118,6 +118,9 @@ public:
 
     std::unique_ptr<gfx::OffscreenTexture> createOffscreenTexture(Size, gfx::TextureChannelDataType) override;
 
+    std::unique_ptr<gfx::OffscreenTexture> createOffscreenTextureSharingDepth(gfx::OffscreenTexture& depthOwner,
+                                                                              gfx::TextureChannelDataType) override;
+
     std::unique_ptr<gfx::RenderbufferResource> createRenderbufferResource(gfx::RenderbufferPixelType,
                                                                           Size size) override;
 

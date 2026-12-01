@@ -90,6 +90,13 @@ public:
                                                                      bool depth,
                                                                      bool stencil) = 0;
 
+    /// Create an offscreen texture with a depth and stencil that may be `depthOwner`'s, which a pass
+    /// into either clears. For two textures never drawn at once and neither's depth read back: where
+    /// the backend can share them, the second costs its colour alone. `depthOwner` is the same size,
+    /// has both attachments, and outlives the texture returned.
+    virtual std::unique_ptr<OffscreenTexture> createOffscreenTextureSharingDepth(OffscreenTexture& depthOwner,
+                                                                                 TextureChannelDataType type);
+
     template <RenderbufferPixelType pixelType>
     Renderbuffer<pixelType> createRenderbuffer(const Size size) {
         return {size, createRenderbufferResource(pixelType, size)};

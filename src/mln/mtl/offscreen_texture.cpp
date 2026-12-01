@@ -125,6 +125,11 @@ public:
         return {size, std::move(data)};
     }
 
+    void shareDepth(const OffscreenTextureResource& owner) {
+        depthTexture = owner.depthTexture;
+        stencilTexture = owner.stencilTexture;
+    }
+
     gfx::Texture2DPtr& getTexture() {
         assert(colorTexture);
         return colorTexture;
@@ -159,6 +164,15 @@ private:
 OffscreenTexture::OffscreenTexture(
     Context& context, const Size size_, const gfx::TextureChannelDataType type, bool depth, bool stencil)
     : gfx::OffscreenTexture(size_, std::make_unique<OffscreenTextureResource>(context, size_, type, depth, stencil)) {}
+
+OffscreenTexture::OffscreenTexture(Context& context,
+                                   OffscreenTexture& depthOwner,
+                                   const gfx::TextureChannelDataType type)
+    : gfx::OffscreenTexture(depthOwner.getSize(),
+                            std::make_unique<OffscreenTextureResource>(
+                                context, depthOwner.getSize(), type, /*depth=*/false, /*stencil=*/false)) {
+    getResource<OffscreenTextureResource>().shareDepth(depthOwner.getResource<OffscreenTextureResource>());
+}
 
 bool OffscreenTexture::isRenderable() {
     assert(false);

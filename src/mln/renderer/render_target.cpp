@@ -41,7 +41,8 @@ RenderTarget::RenderTarget(gfx::Context& context_,
                            const Size size,
                            const gfx::TextureChannelDataType type,
                            const bool stencil)
-    : context(context_) {
+    : context(context_),
+      channelType(type) {
     offscreenTexture = context.createOffscreenTexture(size, type, /*depth=*/true, stencil);
     backgroundColor = Color{0.0f, 0.0f, 0.0f, 1.0f};
 }
@@ -51,6 +52,10 @@ RenderTarget::~RenderTarget() {}
 const gfx::Texture2DPtr& RenderTarget::getTexture() {
     return offscreenTexture->getTexture();
 };
+
+gfx::Texture2DPtr RenderTarget::getOverlayTexture() const {
+    return overlayTexture ? overlayTexture->getTexture() : nullptr;
+}
 
 bool RenderTarget::addLayerGroup(LayerGroupBasePtr layerGroup, const bool replace) {
     const auto index = layerGroup->getLayerIndex();
@@ -126,6 +131,7 @@ RenderTarget::DrapeCoverage RenderTarget::computeDrapeCoverage(RenderOrchestrato
     DrapeCoverage coverage;
     coverage.totalGroups = 0;
     coverage.drapedPaintEpoch = drapedPaintEpochFor(orchestrator);
+    coverage.splitSignature = parameters.drapeSplitSignature;
     // Integer tile-zoom only, NOT the continuous zoom: a drape tile's rasterized content
     // is stable within a zoom level, so a pinch within one level must not invalidate it
     // every frame. Crossing an integer zoom changes the covering tiles (contentHash) and
@@ -256,16 +262,39 @@ RenderTarget::DrapeCoverage RenderTarget::computeDrapeCoverage(RenderOrchestrato
     return coverage;
 }
 
-void RenderTarget::renderDrapedLayerGroups(RenderOrchestrator& orchestrator, PaintParameters& parameters) {
+bool RenderTarget::drawsAboveSplit(RenderOrchestrator& orchestrator, const PaintParameters& parameters) const {
+    bool draws = false;
+    orchestrator.visitLayerGroups([&](LayerGroupBase& layerGroup) {
+        if (draws || layerGroup.getType() != LayerGroupBase::Type::TileLayerGroup ||
+            !layerGroup.shouldRenderToTerrain() || !parameters.drapeSplit->isAbove(layerGroup.getLayerIndex())) {
+            return;
+        }
+        static_cast<TileLayerGroup&>(layerGroup).visitDrawables([&](const gfx::Drawable& drawable) {
+            draws = draws ||
+                    (drawable.getEnabled() && drawable.getTileID() &&
+                     PaintParameters::tilesOverlap(drawable.getTileID()->toUnwrapped(), *drapeTileID));
+        });
+    });
+    return draws;
+}
+
+void RenderTarget::renderDrapedLayerGroups(RenderOrchestrator& orchestrator,
+                                           PaintParameters& parameters,
+                                           const DrapeSide side) {
     // Following gl-js render_to_texture: every draped layer tile that overlaps this
     // target's tile is drawn into it; the vertex shader places overlapping tiles via
     // the drape_tile fields (see apply_drape_transform), so a parent tile standing in
     // for unloaded children renders into each child target it covers.
     const auto visitDrapedGroups = [&](auto&& visit, auto&& f) {
         visit([&](LayerGroupBase& layerGroup) {
-            if (layerGroup.getType() == LayerGroupBase::Type::TileLayerGroup && layerGroup.shouldRenderToTerrain()) {
-                f(layerGroup);
+            if (layerGroup.getType() != LayerGroupBase::Type::TileLayerGroup || !layerGroup.shouldRenderToTerrain()) {
+                return;
             }
+            if (side != DrapeSide::All &&
+                parameters.drapeSplit->isAbove(layerGroup.getLayerIndex()) != (side == DrapeSide::Above)) {
+                return;
+            }
+            f(layerGroup);
         });
     };
     const auto visitForward = [&](auto&& f) {
@@ -398,7 +427,9 @@ RenderTarget::RenderResult RenderTarget::render(RenderOrchestrator& orchestrator
         // staleness: when its terrain tile leaves the cover it is destroyed.
         // A draped layer's look changing is not "worse" content: the bake it would keep
         // shows the old look, so it re-renders even if a tile is briefly coarser.
-        const bool lookChanged = coverage.drapedPaintEpoch != bakedCoverage.drapedPaintEpoch;
+        // Nor is the split moving: the held bake would keep a layer on the wrong side of it.
+        const bool lookChanged = coverage.drapedPaintEpoch != bakedCoverage.drapedPaintEpoch ||
+                                 coverage.splitSignature != bakedCoverage.splitSignature;
         if (!lookChanged && coverage.worseThan(bakedCoverage)) {
             // Keeping the already-baked (better) content: record that at this
             // signature the decision was to hold, so future identical frames skip
@@ -426,13 +457,50 @@ RenderTarget::RenderResult RenderTarget::render(RenderOrchestrator& orchestrator
         context.renderingStats().numDrapeTargetsRendered++;
     }
 
+    if (!drapeTileID || !parameters.drapeSplit) {
+        overlayTexture.reset();
+        renderPass(*offscreenTexture, backgroundColor, orchestrator, renderTree, parameters, DrapeSide::All);
+    } else {
+        renderPass(*offscreenTexture, backgroundColor, orchestrator, renderTree, parameters, DrapeSide::Below);
+        if (!drawsAboveSplit(orchestrator, parameters)) {
+            overlayTexture.reset();
+        } else {
+            if (!overlayTexture) {
+                overlayTexture = context.createOffscreenTextureSharingDepth(*offscreenTexture, channelType);
+            }
+            renderPass(
+                *overlayTexture, Color{0.0f, 0.0f, 0.0f, 0.0f}, orchestrator, renderTree, parameters, DrapeSide::Above);
+            context.renderingStats().numDrapeOverlaysRendered++;
+        }
+    }
+
+    // Render-once (hillshade prepare) target baked; skip it on subsequent frames.
+    if (renderOnce) {
+        renderedOnce = true;
+    }
+    if (!drapeTileID) {
+        context.renderingStats().numOffscreenTargetsRendered++;
+    }
+
+    // This target now holds valid content, so it may be deferred by the drape budget later.
+    hasRenderedContent = true;
+
+    return RenderResult::Rendered;
+}
+
+void RenderTarget::renderPass(gfx::OffscreenTexture& target,
+                              const Color& clearColor,
+                              RenderOrchestrator& orchestrator,
+                              const RenderTree& renderTree,
+                              PaintParameters& parameters,
+                              const DrapeSide side) {
     // Drape targets carry a depth and stencil attachment, as maplibre-gl-js's
     // render-to-texture framebuffer does; both are cleared each frame. Targets that
     // are not draped (e.g. the hillshade prepare pass) have depth only.
     parameters.renderPass = parameters.encoder->createRenderPass(
         "render target",
-        {.renderable = *offscreenTexture,
-         .clearColor = backgroundColor,
+        {.renderable = target,
+         .clearColor = clearColor,
          .clearDepth = 1.0f,
          .clearStencil = drapeTileID ? 0 : std::optional<int32_t>{}});
 #if MLN_RENDER_BACKEND_OPENGL
@@ -466,13 +534,13 @@ RenderTarget::RenderResult RenderTarget::render(RenderOrchestrator& orchestrator
     context.bindGlobalUniformBuffers(*parameters.renderPass);
 
     const gfx::ScissorRect prevScissorRect = parameters.scissorRect;
-    const auto& size = getTexture()->getSize();
+    const auto& size = target.getTexture()->getSize();
     parameters.scissorRect = {.x = 0, .y = 0, .width = size.width, .height = size.height};
 
     if (drapeTileID) {
         // Terrain drape target: render the orchestrator's draped layer groups
         // (their tweakers already ran in the main layer group update)
-        renderDrapedLayerGroups(orchestrator, parameters);
+        renderDrapedLayerGroups(orchestrator, parameters, side);
         parameters.currentDrapeTile = {{0, 0, 0, 0}};
         parameters.currentDrapeTileID.reset();
         // Leaving drape placement: the masks just built do not apply to what renders next
@@ -516,21 +584,9 @@ RenderTarget::RenderResult RenderTarget::render(RenderOrchestrator& orchestrator
     }
 
     parameters.renderPass.reset();
-    parameters.encoder->present(*offscreenTexture);
-
-    // Render-once (hillshade prepare) target baked; skip it on subsequent frames.
-    if (renderOnce) {
-        renderedOnce = true;
-    }
-    if (!drapeTileID) {
-        context.renderingStats().numOffscreenTargetsRendered++;
-    }
-
-    // This target now holds valid content, so it may be deferred by the drape budget later.
-    hasRenderedContent = true;
+    parameters.encoder->present(target);
 
     parameters.scissorRect = prevScissorRect;
-    return RenderResult::Rendered;
 }
 
 } // namespace mln

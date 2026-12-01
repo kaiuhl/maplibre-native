@@ -5,6 +5,7 @@
 #include <mln/renderer/renderer.hpp>
 #include <mln/renderer/render_source_observer.hpp>
 #include <mln/renderer/render_light.hpp>
+#include <mln/renderer/terrain_drape_split.hpp>
 #include <mln/renderer/texture_pool.hpp>
 #include <mln/style/image.hpp>
 #include <mln/style/source.hpp>
@@ -177,6 +178,10 @@ public:
     /// level still reuses the baked drapes, and not a change to an undraped layer (a label
     /// fading in). The drape cache folds it in (RenderTarget::computeDrapeCoverage).
     uint64_t getDrapedPaintEpoch() const { return drapedPaintEpoch; }
+
+    /// Where the terrain drape is split for this frame's layers, if terrain is on and a drawn layer
+    /// splits it.
+    std::optional<terrain::DrapeSplit> getDrapeSplit() const;
 
     RenderSource* getRenderSource(const std::string& id) const;
 

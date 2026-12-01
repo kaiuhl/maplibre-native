@@ -101,6 +101,9 @@ public:
     /// Whether this layer draws into the terrain drapes rather than straight to the screen.
     bool rendersToTerrain() const;
 
+    /// Whether the terrain drape is split at this layer (terrain::DrapeSplit).
+    virtual bool splitsTerrainDrape() const { return false; }
+
     virtual ~RenderLayer() = default;
 
     const std::string& getId() const;

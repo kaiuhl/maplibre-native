@@ -84,6 +84,16 @@ class MLNCustomLayerHost;
   return (mln::style::CustomLayer *)super.rawLayer;
 }
 
+- (BOOL)splitsTerrainDrape {
+  MLNAssertStyleLayerIsValid();
+  return self.rawLayer->getSplitsTerrainDrape();
+}
+
+- (void)setSplitsTerrainDrape:(BOOL)splitsTerrainDrape {
+  MLNAssertStyleLayerIsValid();
+  self.rawLayer->setSplitsTerrainDrape(splitsTerrainDrape);
+}
+
 - (MLNMapView *)mapView {
   if ([self.style.stylable isKindOfClass:[MLNMapView class]]) {
     return (MLNMapView *)self.style.stylable;
