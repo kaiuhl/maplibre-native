@@ -15,6 +15,13 @@ public:
 
     CustomLayer(const CustomLayer&) = delete;
     ~CustomLayer() final;
+    /// Whether the terrain drape is split at this layer, for a layer that draws on the terrain:
+    /// the draped layers above it are drawn over it rather than baked into the ground under it.
+    /// On Metal the layer leaves the encoder no cull mode, depth bias or fill mode of its own, which
+    /// the ground drawn after it would take. The lowest splitting layer wins. No effect without terrain. Default: false.
+    bool getSplitsTerrainDrape() const;
+    void setSplitsTerrainDrape(bool);
+
     class Impl;
     const Impl& impl() const;
     Mutable<Impl> mutableImpl() const;

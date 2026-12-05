@@ -62,6 +62,11 @@ public:
     /// Get the render target texture
     const gfx::Texture2DPtr& getTexture();
 
+    /// A drape target's overlay: what the draped layers above the terrain drape's split drew when
+    /// the target was last baked, and null where nothing split the drape or nothing above drew.
+    /// Baked with the texture above and never apart from it, so the two always add up to the tile.
+    gfx::Texture2DPtr getOverlayTexture() const;
+
     /// @brief Add a layer group to the render target
     /// @param replace Flag to replace if exists
     /// @return whether added
@@ -116,7 +121,21 @@ public:
     RenderResult render(RenderOrchestrator&, const RenderTree&, PaintParameters&, bool canRerender = true);
 
 protected:
-    void renderDrapedLayerGroups(RenderOrchestrator&, PaintParameters&);
+    /// The draped layer groups to draw: all of them, or one side of the terrain drape's split
+    enum class DrapeSide : uint8_t {
+        All,
+        Below,
+        Above
+    };
+    void renderDrapedLayerGroups(RenderOrchestrator&, PaintParameters&, DrapeSide);
+    /// One pass into `target`, cleared to `clearColor`: the draped layer groups of a drape target,
+    /// or the layer groups of its own of any other.
+    void renderPass(gfx::OffscreenTexture& target,
+                    const Color& clearColor,
+                    RenderOrchestrator&,
+                    const RenderTree&,
+                    PaintParameters&,
+                    DrapeSide);
 
     /// What the draped layers would currently render into this target: how well
     /// they cover it, and a signature of the exact content
@@ -150,10 +169,14 @@ protected:
         /// RenderOrchestrator::getDrapedPaintEpoch when this was taken: only draped layers'
         /// own look changes move it, so labels fading elsewhere leave the cache alone.
         uint64_t drapedPaintEpoch = 0;
+        /// PaintParameters::drapeSplitSignature: which groups go in the overlay.
+        std::size_t splitSignature = 0;
+        /// Whether a draped layer above the split has a tile here, so the bake has an overlay.
+        bool aboveSplit = false;
 
         bool sameContentAs(const DrapeCoverage& other) const {
             return totalGroups == other.totalGroups && contentHash == other.contentHash && zoom == other.zoom &&
-                   drapedPaintEpoch == other.drapedPaintEpoch;
+                   drapedPaintEpoch == other.drapedPaintEpoch && splitSignature == other.splitSignature;
         }
         /// Whether this would draw less than `other`: no layer group improved, and at least one
         /// lost its content or fell back to a coarser ancestor. Compared per group, not summed
@@ -165,7 +188,11 @@ protected:
     DrapeCoverage computeDrapeCoverage(RenderOrchestrator&, const PaintParameters&) const;
 
     gfx::Context& context;
+    const gfx::TextureChannelDataType channelType;
     std::unique_ptr<gfx::OffscreenTexture> offscreenTexture;
+    // See getOverlayTexture. Held only while the target's bake has one. Declared after
+    // offscreenTexture, whose depth and stencil it draws with.
+    std::unique_ptr<gfx::OffscreenTexture> overlayTexture;
     using LayerGroupMap = std::map<int32_t, LayerGroupBasePtr>;
     LayerGroupMap layerGroupsByLayerIndex;
     Color backgroundColor;

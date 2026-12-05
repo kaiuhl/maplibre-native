@@ -96,6 +96,10 @@ struct RenderingStats {
     /// misses); panning a static terrain scene should keep this at 0
     int numDrapeTargetsRendered = 0;
 
+    /// Number of those that also rendered an overlay texture, for the draped layers above the
+    /// terrain drape's split (terrain::DrapeSplit); 0 where nothing splits the drape
+    int numDrapeOverlaysRendered = 0;
+
     /// Number of offscreen targets other than terrain drapes rendered (hillshade prepare,
     /// terrain depth). A hillshade prepare target renders on its first frame only
     int numOffscreenTargetsRendered = 0;

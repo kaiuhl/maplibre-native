@@ -84,6 +84,18 @@ class MLNCustomLayerHost;
   return (mln::style::CustomLayer *)super.rawLayer;
 }
 
+// Unlike the other properties these may be sent to a layer whose style has gone: a layer drawing
+// itself decides when to split, frame by frame, and may hear of a new style only afterwards.
+- (BOOL)splitsTerrainDrape {
+  return self.rawLayer && self.rawLayer->getSplitsTerrainDrape();
+}
+
+- (void)setSplitsTerrainDrape:(BOOL)splitsTerrainDrape {
+  if (self.rawLayer) {
+    self.rawLayer->setSplitsTerrainDrape(splitsTerrainDrape);
+  }
+}
+
 - (MLNMapView *)mapView {
   if ([self.style.stylable isKindOfClass:[MLNMapView class]]) {
     return (MLNMapView *)self.style.stylable;

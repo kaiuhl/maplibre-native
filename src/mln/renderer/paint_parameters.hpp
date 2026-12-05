@@ -3,6 +3,7 @@
 #include <mln/renderer/render_pass.hpp>
 #include <mln/renderer/render_light.hpp>
 #include <mln/renderer/render_source.hpp>
+#include <mln/renderer/terrain_drape_split.hpp>
 #include <mln/renderer/texture_pool.hpp>
 #include <mln/map/mode.hpp>
 #include <mln/map/transform_state.hpp>
@@ -112,6 +113,11 @@ public:
     /// whose own content changed re-scan/re-render - not all of them, as the global
     /// signature would force. Owned by the renderer for the frame; null off-terrain.
     const std::map<UnwrappedTileID, std::size_t>* perTargetDrapeSignature = nullptr;
+
+    /// Where the terrain drape is split this frame (RenderOrchestrator::getDrapeSplit), and which
+    /// draped layer groups are above it: 0 unsplit, moving when a group crosses the split.
+    std::optional<terrain::DrapeSplit> drapeSplit;
+    std::size_t drapeSplitSignature = 0;
 
     RenderPass pass = RenderPass::Opaque;
     MapMode mapMode;

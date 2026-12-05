@@ -150,6 +150,17 @@ MLN_EXPORT
 /// terrain tile with ``commandBuffer``, and in ``drawInMapView:withContext:`` to drape them.
 @property (nonatomic, readonly, nullable) MLNTerrainDrawingContext *terrain;
 
+/// Whether the 3D terrain's drape is split at this layer.
+///
+/// The fill, line and other draped layers of a style with terrain are drawn into the texture of the
+/// ground itself, so a layer drawing on the terrain covers all of them, wherever it is in the style.
+/// Set this property to `YES` to draw the draped layers above the layer over it, as they are without
+/// terrain. Each visible terrain tile then takes a second texture and is drawn twice, so set it only
+/// while the layer draws. Where several layers set it, the lowest splits the drape.
+///
+/// The default value of this property is `NO`. It has no effect without terrain.
+@property (nonatomic) BOOL splitsTerrainDrape;
+
 #if MLN_RENDER_BACKEND_METAL
 /// The Metal command buffer is used to generate render and other encoders..
 ///

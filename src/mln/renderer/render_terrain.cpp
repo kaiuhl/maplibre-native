@@ -468,6 +468,7 @@ void RenderTerrain::update(RenderOrchestrator& orchestrator,
     if (updateParameters && updateParameters->terrainSkirtLength != meshSkirtLength) {
         meshSkirtLength = updateParameters->terrainSkirtLength;
         mesh.reset();
+        releaseOverlay();
         if (layerGroup) {
             layerGroup->clearDrawables();
         }
@@ -745,7 +746,7 @@ void RenderTerrain::update(RenderOrchestrator& orchestrator,
             // Non-GL backends: one depth drawable per tile (no instancing path there).
             if (depthLg) {
                 if (auto depthDrawable = createDrawableForTile(
-                        context, shaders, tileID, demTexture, nullptr, /*depthPass=*/true)) {
+                        context, shaders, tileID, demTexture, nullptr, MeshPass::Depth)) {
                     depthLg->addDrawable(std::move(depthDrawable));
                     depthDirty = true;
                 }
@@ -1568,7 +1569,10 @@ std::unique_ptr<gfx::Drawable> RenderTerrain::createDrawableForTile(gfx::Context
                                                                     const OverscaledTileID& tileID,
                                                                     std::shared_ptr<gfx::Texture2D> demTexture,
                                                                     std::shared_ptr<gfx::Texture2D> mapTexture,
-                                                                    bool depthPass) {
+                                                                    MeshPass pass) {
+    const bool depthPass = pass == MeshPass::Depth;
+    const bool overlayPass = pass == MeshPass::Overlay;
+
     // Ensure mesh is generated
     const auto& terrainMesh = getMesh(context);
 
@@ -1589,7 +1593,9 @@ std::unique_ptr<gfx::Drawable> RenderTerrain::createDrawableForTile(gfx::Context
     }
 
     // Create drawable builder
-    auto builder = context.createDrawableBuilder(depthPass ? "terrain-depth-tile" : "terrain-tile");
+    auto builder = context.createDrawableBuilder(depthPass     ? "terrain-depth-tile"
+                                                 : overlayPass ? "terrain-overlay-tile"
+                                                               : "terrain-tile");
     if (!builder) {
         Log::Error(Event::Render, "Failed to create drawable builder for terrain tile");
         return nullptr;
@@ -1621,15 +1627,24 @@ std::unique_ptr<gfx::Drawable> RenderTerrain::createDrawableForTile(gfx::Context
         // depth-off / "2D for now" hack. On tiled GPUs (this device is PowerVR) opaque
         // depth-tested geometry is eligible for hidden-surface removal, so occluded
         // fragments skip the drape sample instead of always running it.
-        builder->setDepthType(gfx::DepthMaskType::ReadWrite);
-        builder->setColorMode(gfx::ColorMode::unblended());
+        //
+        // The overlay pass is the same surface again, so the same LEQUAL test passes exactly where
+        // it is in view; the overlay texture is premultiplied and blends over what is there.
+        builder->setDepthType(overlayPass ? gfx::DepthMaskType::ReadOnly : gfx::DepthMaskType::ReadWrite);
+        builder->setColorMode(overlayPass ? gfx::ColorMode::alphaBlended() : gfx::ColorMode::unblended());
         builder->setEnableDepth(true);
         builder->setIs3D(true);
     }
 
-    // Set vertex data - copy vertices to raw buffer
-    std::vector<uint8_t> vertexData(terrainMesh.vertices.size() * sizeof(int16_t));
-    std::memcpy(vertexData.data(), terrainMesh.vertices.data(), vertexData.size());
+    // Set vertex data - copy vertices to raw buffer, once over for the overlay pass's drawables but
+    // on OpenGL, where a drawable, not its attributes, holds the raw vertices
+    std::vector<uint8_t> vertexData;
+    if (overlayPass && overlayVertices) {
+        builder->setVertexAttributes(overlayVertices);
+    } else {
+        vertexData.resize(terrainMesh.vertices.size() * sizeof(int16_t));
+        std::memcpy(vertexData.data(), terrainMesh.vertices.data(), vertexData.size());
+    }
     builder->setRawVertices(std::move(vertexData), terrainMesh.vertexCount, gfx::AttributeDataType::Short4);
 
     // Set index data and segments
@@ -1640,8 +1655,16 @@ std::unique_ptr<gfx::Drawable> RenderTerrain::createDrawableForTile(gfx::Context
                           terrainMesh.vertexCount, // vertex count
                           terrainMesh.indexCount); // index count
 
-    std::vector<uint16_t> indexData = terrainMesh.indices;
-    builder->setSegments(gfx::Triangles(), std::move(indexData), segments.data(), segments.size());
+    if (overlayPass && overlayIndices) {
+        builder->setSegments(gfx::Triangles(), overlayIndices, segments.data(), segments.size());
+    } else {
+        std::vector<uint16_t> indexData = terrainMesh.indices;
+        auto indexes = std::make_shared<gfx::IndexVectorBase>(std::move(indexData));
+        if (overlayPass) {
+            overlayIndices = indexes;
+        }
+        builder->setSegments(gfx::Triangles(), std::move(indexes), segments.data(), segments.size());
+    }
 
     // Set the DEM texture
     if (demTexture) {
@@ -1649,8 +1672,9 @@ std::unique_ptr<gfx::Drawable> RenderTerrain::createDrawableForTile(gfx::Context
     }
 
     // The depth pass samples only the DEM and writes packed depth, so it has no
-    // map texture by design; only the draped pass binds the drape render target
-    if (!depthPass) {
+    // map texture by design; only the draped pass binds the drape render target, and the
+    // overlay pass is given its own each frame (bindDrape)
+    if (pass == MeshPass::Surface) {
         if (mapTexture) {
             builder->setTexture(mapTexture, 1); // Texture index 1 for map
         } else {
@@ -1671,8 +1695,96 @@ std::unique_ptr<gfx::Drawable> RenderTerrain::createDrawableForTile(gfx::Context
     // Set tile ID on the drawable
     auto& drawable = drawables[0];
     drawable->setTileID(tileID);
+#if !MLN_RENDER_BACKEND_OPENGL
+    if (overlayPass) {
+        overlayVertices = drawable->getVertexAttributes();
+    }
+#endif
 
     return std::move(drawable);
+}
+
+void RenderTerrain::prepareOverlay(gfx::Context& context,
+                                   gfx::ShaderRegistry& shaders,
+                                   const TexturePool& texturePool,
+                                   const std::optional<terrain::DrapeSplit>& split) {
+    bool held = false;
+    texturePool.visitRenderTargets(
+        [&](const std::shared_ptr<RenderTarget>& target) { held = held || target->getOverlayTexture(); });
+    if ((!split && !held) || !layerGroup) {
+        releaseOverlay();
+        return;
+    }
+    if (split) {
+        overlayIndex = split->overlayIndex;
+    }
+    if (!overlayLayerGroup) {
+        overlayLayerGroup = context.createLayerGroup(
+            TERRAIN_LAYER_INDEX, /*initialCapacity=*/1, "terrain-overlay", false);
+        if (!overlayLayerGroup) {
+            return;
+        }
+        overlayTweaker = std::make_unique<TerrainLayerTweaker>(this);
+    }
+    auto& group = static_cast<LayerGroup&>(*overlayLayerGroup);
+
+    // The surface's tiles on the surface's DEMs: one the surface rebinds, this rebinds too. Looked
+    // up each frame rather than kept: a group drops a drawable whose upload failed.
+    group.removeDrawablesIf([&](gfx::Drawable& drawable) { return !tilesWithDrawables.contains(*drawable.getTileID()); });
+    std::unordered_map<OverscaledTileID, gfx::Drawable*> overlays;
+    visitLayerGroupDrawables(group, [&](gfx::Drawable& overlay) { overlays.emplace(*overlay.getTileID(), &overlay); });
+    visitLayerGroupDrawables(*layerGroup, [&](gfx::Drawable& surface) {
+        const auto& tileID = surface.getTileID();
+        if (!tileID) {
+            return;
+        }
+        if (const auto found = overlays.find(*tileID); found != overlays.end()) {
+            auto& overlay = *found->second;
+            if (overlay.getTexture(0) != surface.getTexture(0)) {
+                overlay.setTexture(surface.getTexture(0), 0);
+            }
+            // The upload passes over a disabled drawable, and bindDrape may enable any of them
+            overlay.setEnabled(true);
+        } else if (auto drawable = createDrawableForTile(
+                       context, shaders, *tileID, surface.getTexture(0), nullptr, MeshPass::Overlay)) {
+            group.addDrawable(std::move(drawable));
+        }
+    });
+}
+
+void RenderTerrain::bindDrape(const TexturePool& texturePool) {
+    const auto bind = [&](gfx::Drawable& drawable, const gfx::Texture2DPtr& texture) {
+        if (drawable.getTexture(1) != texture) {
+            drawable.setTexture(texture, 1);
+        }
+    };
+    const auto targetOf = [&](const gfx::Drawable& drawable) -> std::shared_ptr<RenderTarget> {
+        return drawable.getTileID() ? texturePool.getRenderTarget(drawable.getTileID()->toUnwrapped()) : nullptr;
+    };
+    if (layerGroup) {
+        // A target made again (Renderer::reduceMemoryUse) is a new texture, and a tile that draws
+        // the old one shows what was baked before for as long as it is in view
+        visitLayerGroupDrawables(*layerGroup, [&](gfx::Drawable& surface) {
+            if (const auto target = targetOf(surface)) {
+                bind(surface, target->getTexture());
+            }
+        });
+    }
+    if (overlayLayerGroup) {
+        visitLayerGroupDrawables(*overlayLayerGroup, [&](gfx::Drawable& overlay) {
+            const auto target = targetOf(overlay);
+            const auto texture = target ? target->getOverlayTexture() : nullptr;
+            overlay.setEnabled(texture != nullptr);
+            bind(overlay, texture);
+        });
+    }
+}
+
+void RenderTerrain::releaseOverlay() {
+    overlayLayerGroup.reset();
+    overlayTweaker.reset();
+    overlayVertices.reset();
+    overlayIndices.reset();
 }
 
 void RenderTerrain::activateLayerGroup(bool activate, UniqueChangeRequestVec& changes) {

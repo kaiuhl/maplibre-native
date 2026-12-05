@@ -476,6 +476,11 @@ std::unique_ptr<gfx::OffscreenTexture> Context::createOffscreenTexture(Size size
     return createOffscreenTexture(size, type, /*depth=*/true, /*stencil=*/false);
 }
 
+std::unique_ptr<gfx::OffscreenTexture> Context::createOffscreenTextureSharingDepth(
+    gfx::OffscreenTexture& depthOwner, gfx::TextureChannelDataType type) {
+    return std::make_unique<OffscreenTexture>(*this, static_cast<OffscreenTexture&>(depthOwner), type);
+}
+
 std::unique_ptr<gfx::RenderbufferResource> Context::createRenderbufferResource(gfx::RenderbufferPixelType, Size) {
     return std::make_unique<RenderbufferResource>();
 }

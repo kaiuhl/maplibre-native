@@ -30,6 +30,7 @@
 #include <mln/util/hash.hpp>            // drape signature: hash_combine
 #include <cmath>
 #include <map>
+#include <utility>
 #include <mln/renderer/render_terrain.hpp>
 #include <mln/renderer/dem_elevation_provider.hpp>
 #include <mln/renderer/layers/terrain_layer_tweaker.hpp>
@@ -310,6 +311,10 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
                                   renderTree,
                                   texturePool);
     }
+    parameters.drapeSplit = orchestrator.getDrapeSplit();
+    if (auto* terrain = orchestrator.getRenderTerrain(); terrain && staticData && staticData->shaders) {
+        terrain->prepareOverlay(context, *staticData->shaders, texturePool, parameters.drapeSplit);
+    }
 
     orchestrator.processChanges();
     orchestrator.addRenderTargets(texturePool);
@@ -373,6 +378,9 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
                     return;
                 }
                 drapedGroupCount++;
+                if (parameters.drapeSplit && parameters.drapeSplit->isAbove(layerGroup.getLayerIndex())) {
+                    util::hash_combine(parameters.drapeSplitSignature, layerGroup.getName());
+                }
                 static_cast<TileLayerGroup&>(layerGroup).visitDrawables([&](const gfx::Drawable& drawable) {
                     if (!drawable.getEnabled() || !drawable.getTileID()) {
                         return;
@@ -404,6 +412,7 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
             // A draped layer whose look changed (paint, visibility, transition, feature
             // state) re-bakes the drapes it draws into and re-runs its tweakers.
             util::hash_combine(signature, paintEpoch);
+            util::hash_combine(signature, parameters.drapeSplitSignature);
             parameters.drapedContentSignature = signature;
             // Also treat the content as changed on the frame the drape cover reappears (fresh
             // targets after terrain was off / had an empty cover): the draped drawables still
@@ -437,6 +446,7 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
                     util::hash_combine(sig, drapedGroupCount);
                     util::hash_combine(sig, zoomLevel);
                     util::hash_combine(sig, paintEpoch);
+                    util::hash_combine(sig, parameters.drapeSplitSignature);
                     perTargetDrapeSignature[*tid] = sig;
                 });
             }
@@ -470,6 +480,9 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
                     terrainTweaker->execute(*depthLayerGroup, parameters);
                 }
             }
+            if (const auto& overlayLayerGroup = terrain->getOverlayLayerGroup()) {
+                terrain->getOverlayTweaker()->execute(*overlayLayerGroup, parameters);
+            }
         }
 
         parameters.currentLayer = 0;
@@ -492,6 +505,9 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
         if (auto* terrain = orchestrator.getRenderTerrain()) {
             if (const auto& depthLayerGroup = terrain->getDepthLayerGroup()) {
                 depthLayerGroup->upload(*uploadPass);
+            }
+            if (const auto& overlayLayerGroup = terrain->getOverlayLayerGroup()) {
+                overlayLayerGroup->upload(*uploadPass);
             }
         }
 
@@ -651,9 +667,20 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
                                             PaintParameters::depthEpsilon;
 
         // draw layer groups, translucent pass; draped groups render only into the
-        // terrain render targets (RenderTarget::renderDrapedLayerGroups)
+        // terrain render targets (RenderTarget::renderDrapedLayerGroups). Those above the drape's
+        // split come back here as the terrain's overlay, in their place in the order: over the
+        // custom layers at the split, under the first layer above those.
+        LayerGroupBase* overlay = parameters.terrain ? parameters.terrain->getOverlayLayerGroup().get() : nullptr;
+        const auto drawOverlay = [&] {
+            if (overlay) {
+                std::exchange(overlay, nullptr)->render(orchestrator, parameters);
+            }
+        };
         parameters.currentLayer = static_cast<uint32_t>(orchestrator.numLayerGroups()) - 1;
         orchestrator.visitLayerGroups([&](LayerGroupBase& layerGroup) {
+            if (overlay && layerGroup.getLayerIndex() >= parameters.terrain->getOverlayIndex()) {
+                drawOverlay();
+            }
             if (!(parameters.terrain && layerGroup.getType() == LayerGroupBase::Type::TileLayerGroup &&
                   layerGroup.shouldRenderToTerrain())) {
                 layerGroup.render(orchestrator, parameters);
@@ -662,6 +689,8 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
                 parameters.currentLayer--;
             }
         });
+
+        drawOverlay();
 
         // Finally, render any legacy layers which have not been converted to drawables.
         // Note that they may be out of order, this is just a temporary fix for `RenderLocationIndicatorLayer` (#2216)
@@ -694,8 +723,9 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
         drawable3DPass();
     }
     drawableTargetsPass();
-    // Terrain depth pass for symbol occlusion (sampled by calculate_visibility)
     if (auto* terrain = orchestrator.getRenderTerrain()) {
+        terrain->bindDrape(texturePool);
+        // Terrain depth pass for symbol occlusion (sampled by calculate_visibility)
         terrain->renderDepth(orchestrator, renderTree, parameters);
     }
     commonClearPass();

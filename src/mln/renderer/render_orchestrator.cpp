@@ -23,6 +23,7 @@
 #include <mln/renderer/query.hpp>
 #include <mln/renderer/image_manager.hpp>
 #include <mln/geometry/line_atlas.hpp>
+#include <mln/style/layers/custom_layer_impl.hpp>
 #include <mln/style/source_impl.hpp>
 #include <mln/style/transition_options.hpp>
 #include <mln/text/glyph_manager.hpp>
@@ -988,6 +989,22 @@ void RenderOrchestrator::collectPlacedSymbolData(bool enable) {
 
 const std::vector<PlacedSymbolData>& RenderOrchestrator::getPlacedSymbolsData() const {
     return placementController.getPlacement()->getPlacedSymbolsData();
+}
+
+std::optional<terrain::DrapeSplit> RenderOrchestrator::getDrapeSplit() const {
+    if (!renderTerrain || !renderTerrain->isEnabled()) {
+        return std::nullopt;
+    }
+    return terrain::findDrapeSplit(
+        orderedLayers.size(),
+        [&](std::size_t i) {
+            const RenderLayer& layer = orderedLayers[i];
+            return layer.splitsTerrainDrape() && layer.isLayerRenderable();
+        },
+        [&](std::size_t i) {
+            const RenderLayer& layer = orderedLayers[i];
+            return layer.baseImpl->getTypeInfo() == style::CustomLayer::Impl::staticTypeInfo();
+        });
 }
 
 RenderLayer* RenderOrchestrator::getRenderLayer(const std::string& id) {

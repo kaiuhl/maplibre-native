@@ -8,6 +8,7 @@
 #include <mln/gfx/vertex_buffer.hpp>
 #include <mln/gfx/index_buffer.hpp>
 #include <mln/renderer/terrain_cache_policy.hpp>
+#include <mln/renderer/terrain_drape_split.hpp>
 #include <mln/renderer/texture_pool.hpp>
 #include <mln/renderer/terrain_elevation_index.hpp>
 #include <mln/util/mat4.hpp>
@@ -42,8 +43,10 @@ using UniqueChangeRequestVec = std::vector<std::unique_ptr<class ChangeRequest>>
 namespace gfx {
 class Context;
 class Drawable;
+class IndexVectorBase;
 class ShaderRegistry;
 class Texture2D;
+class VertexAttributeArray;
 } // namespace gfx
 
 namespace util {
@@ -506,6 +509,28 @@ public:
     const LayerGroupBasePtr& getDepthLayerGroup() const { return depthLayerGroup; }
 
     /**
+     * @brief Make this frame's overlay pass ready: the mesh drawn again over the custom layers at
+     * the drape's split, each tile textured with its target's overlay (terrain::DrapeSplit).
+     *
+     * Must run after update() and before the upload phase. Where nothing splits the drape and no
+     * target still holds an overlay, the pass is empty and everything it held is released.
+     */
+    void prepareOverlay(gfx::Context&,
+                        gfx::ShaderRegistry&,
+                        const TexturePool&,
+                        const std::optional<terrain::DrapeSplit>&);
+
+    /// Texture the surface with the targets' drapes and the overlay pass with their overlays, once
+    /// this frame's have been baked; a tile whose target has no overlay is not drawn again.
+    void bindDrape(const TexturePool&);
+
+    /// The overlay pass's drawables, or null for no pass. Not part of the orchestrator: drawn by
+    /// Renderer::Impl ahead of the first layer group at or above getOverlayIndex.
+    const LayerGroupBasePtr& getOverlayLayerGroup() const { return overlayLayerGroup; }
+    TerrainLayerTweaker* getOverlayTweaker() const { return overlayTweaker.get(); }
+    int32_t getOverlayIndex() const { return overlayIndex; }
+
+    /**
      * @brief Get the terrain layer tweaker
      */
     TerrainLayerTweaker* getTweaker() const { return tweaker.get(); }
@@ -514,6 +539,12 @@ public:
     Immutable<style::Terrain::Impl> impl;
 
 private:
+    enum class MeshPass : uint8_t {
+        Surface,
+        Depth,
+        Overlay
+    };
+
     /**
      * @brief Generate terrain mesh geometry
      *
@@ -547,6 +578,17 @@ private:
     std::optional<mat4> lastDepthProjMatrix;
     // See getDepthTexture
     std::shared_ptr<gfx::Texture2D> placeholderDepthTexture;
+
+    // The overlay pass (prepareOverlay), and where it draws: the index of the last split, which
+    // stays while targets baked under that split still hold overlays. Its drawables share one copy
+    // of the mesh, and it has a tweaker of its own, since a tweaker holds one buffer of UBOs in its
+    // layer group's drawable order.
+    LayerGroupBasePtr overlayLayerGroup;
+    std::unique_ptr<TerrainLayerTweaker> overlayTweaker;
+    std::shared_ptr<gfx::VertexAttributeArray> overlayVertices;
+    std::shared_ptr<gfx::IndexVectorBase> overlayIndices;
+    int32_t overlayIndex = 0;
+    void releaseOverlay();
 
     // Terrain layer tweaker for UBO updates
     std::unique_ptr<TerrainLayerTweaker> tweaker;
@@ -706,7 +748,8 @@ private:
     std::shared_ptr<gfx::Texture2D> createDEMTexture(gfx::Context& context, const DEMData& demData);
 
     /**
-     * @brief Create a terrain drawable for a specific tile
+     * @brief Create a terrain drawable for a specific tile, for one of the passes over the mesh:
+     * the draped surface, the depth read for occlusion, or the overlay (prepareOverlay)
      * @param context Graphics context
      * @param shaders Shader registry
      * @param tileID Tile ID for this drawable
@@ -718,7 +761,7 @@ private:
                                                          const OverscaledTileID& tileID,
                                                          std::shared_ptr<gfx::Texture2D> demTexture,
                                                          std::shared_ptr<gfx::Texture2D> mapTexture,
-                                                         bool depthPass = false);
+                                                         MeshPass pass = MeshPass::Surface);
 };
 
 } // namespace mln

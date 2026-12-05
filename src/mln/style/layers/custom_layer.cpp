@@ -29,6 +29,20 @@ Mutable<CustomLayer::Impl> CustomLayer::mutableImpl() const {
     return makeMutable<Impl>(impl());
 }
 
+bool CustomLayer::getSplitsTerrainDrape() const {
+    return impl().splitsTerrainDrape;
+}
+
+void CustomLayer::setSplitsTerrainDrape(bool value) {
+    if (value == getSplitsTerrainDrape()) {
+        return;
+    }
+    auto impl_ = mutableImpl();
+    impl_->splitsTerrainDrape = value;
+    baseImpl = std::move(impl_);
+    observer->onLayerChanged(*this);
+}
+
 std::unique_ptr<Layer> CustomLayer::cloneRef(const std::string&) const {
     assert(false);
     return nullptr;

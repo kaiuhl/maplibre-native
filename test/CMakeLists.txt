@@ -38,6 +38,7 @@ add_library(
     ${PROJECT_SOURCE_DIR}/test/renderer/hillshade_prepare.test.cpp
     ${PROJECT_SOURCE_DIR}/test/renderer/layer_min_zoom_tiles.test.cpp
     ${PROJECT_SOURCE_DIR}/test/renderer/terrain_cache_policy.test.cpp
+    ${PROJECT_SOURCE_DIR}/test/renderer/terrain_drape_split.test.cpp
     ${PROJECT_SOURCE_DIR}/test/renderer/terrain_mesh_cover.test.cpp
     ${PROJECT_SOURCE_DIR}/test/renderer/terrain_occlusion.test.cpp
     ${PROJECT_SOURCE_DIR}/test/renderer/terrain_wave.test.cpp
