@@ -1,5 +1,6 @@
 #pragma once
 
+#include <mln/style/terrain.hpp>
 #include <mln/tile/tile_id.hpp>
 #include <mln/util/range.hpp>
 #include <mln/util/tile_cover.hpp>
@@ -34,17 +35,28 @@ class RenderRasterDEMSource;
 /// far away, such as the mountains the camera came from, does not raise tiles next to low
 /// ground that has loaded. nullopt only when nothing at all has loaded (cover stays flat,
 /// exactly as before).
+///
+/// While a wave rolls the terrain up (style::Terrain::Wave), the range spans every height the
+/// wave draws the ground at (wavedRange), so the covers hold the tiles it lays flat as well as
+/// those it raises.
 class DEMElevationProvider final : public util::TileElevationProvider {
 public:
     /// `demSource` may be null (no terrain, or its source not yet resolved), in which
     /// case every query reports unknown and the cover stays flat.
-    explicit DEMElevationProvider(const RenderSource* demSource, double exaggeration);
+    explicit DEMElevationProvider(const RenderSource* demSource,
+                                  double exaggeration,
+                                  const style::Terrain::Wave& wave = {});
 
     std::optional<Range<double>> getTileElevationRange(const CanonicalTileID&) const override;
+
+    /// `range`, widened to every height `wave` draws ground of that range at while it rolls: from
+    /// flat to its peak (RenderTerrain::waveHeight). Unchanged when no wave rolls.
+    static Range<double> wavedRange(const Range<double>& range, const style::Terrain::Wave& wave);
 
 private:
     const RenderRasterDEMSource* demSource;
     double exaggeration;
+    style::Terrain::Wave wave;
 };
 
 } // namespace mln

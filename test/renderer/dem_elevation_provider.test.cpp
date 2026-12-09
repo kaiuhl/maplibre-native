@@ -45,6 +45,12 @@ constexpr auto demURL = "dem/{z}/{x}/{y}";
 constexpr auto vectorURL = "vector/{z}/{x}/{y}";
 constexpr uint8_t maxZoom = 15;
 
+// The tile at zoom `z` under `point`.
+CanonicalTileID tileUnder(const LatLng& point, uint8_t z) {
+    const auto p = TileCoordinate::fromLatLng(z, point).p;
+    return {z, static_cast<uint32_t>(p.x), static_cast<uint32_t>(p.y)};
+}
+
 // A Terrain-RGB tile (-10000 + (R * 65536 + G * 256 + B) * 0.1 meters) whose lowest point is
 // `low` and highest `high`.
 std::string demTile(int32_t low, int32_t high) {
@@ -325,8 +331,7 @@ TEST(DEMElevationProvider, StillCameraSettlesOnOneCover) {
                                                                           state.getZoom());
     const double cameraHeight = state.getCameraToCenterDistance() * metersPerPixel * std::cos(state.getPitch());
     const auto peak = static_cast<int32_t>(cameraHeight * 0.8);
-    const auto centre = TileCoordinate::fromLatLng(z, state.getLatLng()).p;
-    const CanonicalTileID hill(z, static_cast<uint32_t>(centre.x), static_cast<uint32_t>(centre.y));
+    const CanonicalTileID hill = tileUnder(state.getLatLng(), z);
     test.elevationOf = [&](const CanonicalTileID& id) {
         return covers(id, hill) ? Range<int32_t>{0, peak} : Range<int32_t>{0, 0};
     };
@@ -379,8 +384,7 @@ TEST(DEMElevationProvider, ForgetsTheRangesOfAReplacedTileset) {
     test.jumpTo(CameraOptions().withCenter(LatLng{46.55, 8.0}).withZoom(12.0));
     test.frame();
     test.frame();
-    const auto centre = TileCoordinate::fromLatLng(12, test.state.getLatLng()).p;
-    const CanonicalTileID tile(12, static_cast<uint32_t>(centre.x), static_cast<uint32_t>(centre.y));
+    const CanonicalTileID tile = tileUnder(test.state.getLatLng(), 12);
     ASSERT_EQ((Range<double>{100, 200}), test.elevation(tile));
 
     // Another DEM, whose tiles have not arrived yet.
@@ -488,4 +492,92 @@ TEST(DEMElevationProvider, TileWithNothingLoadedNearItTakesTheRangeOfTheNearestL
 
     EXPECT_EQ(span(lowRange, lowRange), test.elevation(inLowQuarter));
     EXPECT_EQ(span(lowRange, highRange), test.elevation(inOwnQuarter));
+}
+
+namespace {
+
+// Mt Jefferson, Oregon, where 3D opening by its wave first showed tiles blank.
+const LatLng jefferson{44.6742, -121.7996};
+constexpr float peak = 1.2f;
+
+// A wave rolling out from Mt Jefferson, its front `front` metres out over `width` metres.
+style::Terrain::Wave rolling(float front = 0, float width = 2755) {
+    return {.latitude = jefferson.latitude(),
+            .longitude = jefferson.longitude(),
+            .front = front,
+            .width = width,
+            .peak = peak,
+            .crest = 0.2f};
+}
+
+// The same ground everywhere, drawn as `wave` draws it.
+class WavedConstantElevation : public util::TileElevationProvider {
+public:
+    WavedConstantElevation(Range<double> range_, style::Terrain::Wave wave_)
+        : range(range_),
+          wave(wave_) {}
+    std::optional<Range<double>> getTileElevationRange(const CanonicalTileID&) const override {
+        return DEMElevationProvider::wavedRange(range, wave);
+    }
+
+private:
+    Range<double> range;
+    style::Terrain::Wave wave;
+};
+
+} // namespace
+
+// While a wave rolls, the ground is drawn anywhere from flat to its peak: the range spans both.
+TEST(DEMElevationProvider, WaveDrawsTheGroundFromFlatToItsPeak) {
+    const Range<double> ground{1800, 3200};
+    EXPECT_EQ(ground, DEMElevationProvider::wavedRange(ground, {}));
+    EXPECT_EQ((Range<double>{0, 3200.0 * peak}), DEMElevationProvider::wavedRange(ground, rolling()));
+    auto noCrest = rolling();
+    noCrest.peak = 1.0f;
+    EXPECT_EQ((Range<double>{0, 3200}), DEMElevationProvider::wavedRange(ground, noCrest));
+    // Ground below the sea sinks under the crest the same way.
+    EXPECT_EQ((Range<double>{-100.0 * peak, 500.0 * peak}), DEMElevationProvider::wavedRange({-100, 500}, rolling()));
+}
+
+// 3D opening over Mt Jefferson put the camera on the flat map, z15 straight down, while the cover
+// tested the ground at its full 1,800-3,200 m: above the camera, so no tile was in view and the
+// first frame drew nothing but the background. Tested at every height the wave draws it at, the
+// cover holds the flat map's.
+TEST(DEMElevationProvider, CameraOnTheFlatMapKeepsItsCoverWhileTheWaveRolls) {
+    Transform transform;
+    transform.resize({512, 512});
+    transform.jumpTo(CameraOptions().withCenter(jefferson).withZoom(15.0));
+    const TransformState state = transform.getState();
+    const Range<uint8_t> zoomRange{0, 15};
+    const Range<double> ground{1800, 3200};
+
+    const auto flat = util::tileCover({.transformState = state}, 15, zoomRange, 15);
+    ASSERT_FALSE(flat.empty());
+
+    const ConstantElevation whole(ground);
+    EXPECT_TRUE(util::tileCover({.transformState = state, .elevationProvider = &whole}, 15, zoomRange, 15).empty());
+
+    const WavedConstantElevation waved(ground, rolling());
+    const auto rising = util::tileCover({.transformState = state, .elevationProvider = &waved}, 15, zoomRange, 15);
+    for (const auto& tile : flat) {
+        EXPECT_NE(std::ranges::find(rising, tile), rising.end()) << util::toString(tile.canonical);
+    }
+}
+
+// The provider over loaded DEM tiles widens their ranges through the wave, exaggerated.
+TEST(DEMElevationProvider, LoadedGroundIsWidenedWhileTheWaveRolls) {
+    TerrainSourcesTest test;
+    test.elevationOf = [](const CanonicalTileID&) {
+        return Range<int32_t>{1800, 3200};
+    };
+    test.jumpTo(CameraOptions().withCenter(jefferson).withZoom(12.0));
+    test.frame();
+    test.frame();
+    const CanonicalTileID tile = tileUnder(jefferson, 12);
+    ASSERT_EQ((Range<double>{1800, 3200}), test.elevation(tile));
+
+    const DEMElevationProvider risingExaggerated{test.demRenderSource.get(), 2.0, rolling()};
+    EXPECT_EQ((Range<double>{0, 6400.0 * peak}), risingExaggerated.getTileElevationRange(tile));
+    const DEMElevationProvider risen{test.demRenderSource.get(), 2.0, rolling(100000, 0)};
+    EXPECT_EQ((Range<double>{3600, 6400}), risen.getTileElevationRange(tile));
 }
