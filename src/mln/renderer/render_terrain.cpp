@@ -197,6 +197,10 @@ std::set<UnwrappedTileID> RenderTerrain::dilateMeshCover(const std::set<Unwrappe
     return out;
 }
 
+DEMElevationProvider RenderTerrain::elevationProvider(const RenderSource* dem) const {
+    return DEMElevationProvider{dem, getExaggeration(), impl->wave};
+}
+
 std::set<UnwrappedTileID> RenderTerrain::computeMeshCover(
     const TransformState& state, const std::shared_ptr<UpdateParameters>& updateParameters) const {
     if (!demSource) {
@@ -206,7 +210,7 @@ std::set<UnwrappedTileID> RenderTerrain::computeMeshCover(
     // Elevation-aware visibility: terrain leaning towards the camera occupies
     // screen space its flat footprint does not, so the cover is tested against the
     // DEM height rather than the z=0 plane (as util::tileCover / gl-js do).
-    DEMElevationProvider elevationProvider(demSource, getExaggeration());
+    const DEMElevationProvider elevationProvider = this->elevationProvider(demSource);
 
     // Cover at the tile size the DEM source selects tiles with, so the mesh lands on the zoom its
     // DEM tiles are on. Meshing shallower than the DEM leaves its tiles descendants, which the

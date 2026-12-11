@@ -298,11 +298,11 @@ std::unique_ptr<RenderTree> RenderOrchestrator::createRenderTree(
     // The elevation comes from every DEM tile the source has loaded, not from the ones it
     // drew last frame: those depend on the cover, so the cover would feed back into itself
     // and, with a still camera, alternate between two tile sets for good. This way it
-    // changes only when DEM data arrives, and the cover settles.
+    // changes only when DEM data arrives or a wave starts or stops, and the cover settles.
     const bool terrainEnabled = renderTerrain && renderTerrain->isEnabled();
-    const DEMElevationProvider elevationProvider{
-        terrainEnabled ? getRenderSource(renderTerrain->getSourceID()) : nullptr,
-        terrainEnabled ? renderTerrain->getExaggeration() : 1.0};
+    const DEMElevationProvider elevationProvider = terrainEnabled ? renderTerrain->elevationProvider(
+                                                                        getRenderSource(renderTerrain->getSourceID()))
+                                                                  : DEMElevationProvider{nullptr, 1.0};
     tileParameters.elevationProvider = terrainEnabled ? &elevationProvider : nullptr;
 
     const ImageDifference imageDiff = diffImages(imageImpls, updateParameters->images);

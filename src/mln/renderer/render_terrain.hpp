@@ -7,6 +7,7 @@
 #include <mln/util/constants.hpp>
 #include <mln/gfx/vertex_buffer.hpp>
 #include <mln/gfx/index_buffer.hpp>
+#include <mln/renderer/dem_elevation_provider.hpp>
 #include <mln/renderer/terrain_cache_policy.hpp>
 #include <mln/renderer/terrain_drape_split.hpp>
 #include <mln/renderer/texture_pool.hpp>
@@ -88,6 +89,10 @@ public:
     /// tile cap.
     std::set<UnwrappedTileID> computeMeshCover(const TransformState& state,
                                                const std::shared_ptr<UpdateParameters>& updateParameters) const;
+
+    /// How high the ground stands under each tile, as this terrain draws it from `dem` (its
+    /// exaggeration and wave): what both the mesh cover and every source's cover test tiles at.
+    DEMElevationProvider elevationProvider(const RenderSource* dem) const;
 
     /// The mesh cover of a view: idealMeshCover with the terrain's LOD (coverLodMode of the map's,
     /// which `coverParams` carries), its one-ring (dilateMeshCover), the frustum trim, then
