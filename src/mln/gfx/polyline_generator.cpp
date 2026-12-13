@@ -59,11 +59,11 @@ double PolylineGeneratorDistances::scaleToMaxLineDistance(double tileDistance) c
 
 template <class PLV, class PS>
 struct PolylineGenerator<PLV, PS>::TriangleElement {
-    TriangleElement(std::size_t a_, std::size_t b_, std::size_t c_)
+    TriangleElement(uint32_t a_, uint32_t b_, uint32_t c_)
         : a(a_),
           b(b_),
           c(c_) {}
-    std::size_t a, b, c;
+    uint32_t a, b, c;
 };
 
 template <class PLV, class PS>
@@ -548,7 +548,8 @@ void PolylineGenerator<PLV, PS>::generate(const GeometryCoordinates& coordinates
         std::size_t segmentStart = 0;
         bool needsSegment = true;
         for (const auto& triangle : triangleStore) {
-            const auto [lowest, highest] = std::minmax({triangle.a, triangle.b, triangle.c});
+            const std::size_t lowest = std::min({triangle.a, triangle.b, triangle.c});
+            const std::size_t highest = std::max({triangle.a, triangle.b, triangle.c});
             if (needsSegment || lowest < segmentStart || highest - segmentStart >= maxSegmentVertices) {
                 segmentStart = lowest;
                 segments.emplace_back(createSegment(startVertex + segmentStart, indexes.elements()));
@@ -605,7 +606,7 @@ void PolylineGenerator<PLV, PS>::addCurrentVertex(const GeometryCoordinate& curr
                                        static_cast<int32_t>(scaledDistance * LINE_DISTANCE_SCALE)));
     e3 = vertices.elements() - 1 - startVertex;
     if (e1 >= 0 && e2 >= 0) {
-        triangleStore.emplace_back(e1, e2, e3);
+        triangleStore.emplace_back(static_cast<uint32_t>(e1), static_cast<uint32_t>(e2), static_cast<uint32_t>(e3));
     }
     e1 = e2;
     e2 = e3;
@@ -620,7 +621,7 @@ void PolylineGenerator<PLV, PS>::addCurrentVertex(const GeometryCoordinate& curr
                                        static_cast<int32_t>(scaledDistance * LINE_DISTANCE_SCALE)));
     e3 = vertices.elements() - 1 - startVertex;
     if (e1 >= 0 && e2 >= 0) {
-        triangleStore.emplace_back(e1, e2, e3);
+        triangleStore.emplace_back(static_cast<uint32_t>(e1), static_cast<uint32_t>(e2), static_cast<uint32_t>(e3));
     }
     e1 = e2;
     e2 = e3;
@@ -653,7 +654,7 @@ void PolylineGenerator<PLV, PS>::addPieSliceVertex(const GeometryCoordinate& cur
         currentVertex, flippedExtrude, false, lineTurnsLeft, 0, static_cast<int32_t>(distance * LINE_DISTANCE_SCALE)));
     e3 = vertices.elements() - 1 - startVertex;
     if (e1 >= 0 && e2 >= 0) {
-        triangleStore.emplace_back(e1, e2, e3);
+        triangleStore.emplace_back(static_cast<uint32_t>(e1), static_cast<uint32_t>(e2), static_cast<uint32_t>(e3));
     }
 
     if (lineTurnsLeft) {

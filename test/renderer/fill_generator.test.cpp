@@ -7,6 +7,9 @@
 #include <cstdlib>
 #include <limits>
 #include <numeric>
+#include <set>
+#include <utility>
+#include <vector>
 
 using namespace mln;
 
@@ -128,21 +131,36 @@ double perimeter(const GeometryCoordinates& ring) {
     return sum;
 }
 
-/// Every triangle of the outline is on vertices next to each other along the ring.
-void expectLocalOutlineTriangles(const Buffers& buffers) {
+/// The points the triangulated outline draws through, which its vertices sit on before they are widened, are the rings'.
+/// Every triangle is on vertices next to each other, and the segments cover every triangle once.
+void expectOutlineTriangles(const Buffers& buffers, const std::vector<GeometryCoordinates>& rings) {
+    std::set<std::pair<int, int>> expected;
+    for (const auto& ring : rings) {
+        for (const auto& point : ring) expected.emplace(point.x, point.y);
+    }
+    std::set<std::pair<int, int>> drawn;
     std::size_t expectedOffset = 0;
     for (const auto& segment : buffers.lineTriangleSegments) {
         EXPECT_EQ(expectedOffset, segment.indexOffset);
         expectedOffset += segment.indexLength;
+        EXPECT_LE(segment.vertexLength, maxSegmentVertices);
         EXPECT_LE(segment.vertexOffset + segment.vertexLength, buffers.lineVertices.elements());
         for (std::size_t i = segment.indexOffset; i < segment.indexOffset + segment.indexLength; i += 3) {
             const auto* index = &buffers.lineTriangles.vector()[i];
             const auto [lowest, highest] = std::minmax({index[0], index[1], index[2]});
             ASSERT_LT(highest, segment.vertexLength);
             ASSERT_LE(highest - lowest, 8);
+            for (int corner = 0; corner < 3; ++corner) {
+                // Doubled to carry the round and up flags in the low bit (LineBucket::layoutVertex).
+                const auto point = position(buffers.lineVertices.at(segment.vertexOffset + index[corner]));
+                drawn.emplace(point.x >> 1, point.y >> 1);
+            }
         }
     }
     EXPECT_EQ(expectedOffset, buffers.lineTriangles.elements());
+    for (const auto& point : expected) {
+        ASSERT_TRUE(drawn.contains(point)) << point.first << ", " << point.second;
+    }
 }
 
 } // namespace
@@ -184,7 +202,9 @@ TEST(FillGenerator, SplitsAPolygonPastSixteenBits) {
     EXPECT_DOUBLE_EQ(expectedArea, drawnArea(buffers));
     EXPECT_EQ(buffers.lines.elements(), indexCount(buffers.lineSegments));
     EXPECT_NEAR(expectedOutline, drawnOutline(buffers), 0.01);
-    expectLocalOutlineTriangles(buffers);
+    std::vector<GeometryCoordinates> rings(polygon.begin(), polygon.end());
+    rings.push_back(square(200, 0, 100, false));
+    expectOutlineTriangles(buffers, rings);
 
     // A vertex on triangles of two segments is copied into both, but most are copied once: the rings' own, a copy of
     // each, and no more than half as many again.
@@ -204,7 +224,7 @@ TEST(FillGenerator, SplitsTheOutlineOfARingThatFillsOneSegment) {
     EXPECT_EQ(1u, buffers.triangleSegments.size());
     EXPECT_DOUBLE_EQ(area(outer) + 100 * 100, drawnArea(buffers));
     EXPECT_GE(buffers.lineTriangleSegments.size(), 2u);
-    expectLocalOutlineTriangles(buffers);
+    expectOutlineTriangles(buffers, {outer, square(200, 0, 100, false)});
 }
 
 TEST(FillGenerator, SplitsWithoutAnOutline) {
@@ -214,4 +234,27 @@ TEST(FillGenerator, SplitsWithoutAnOutline) {
 
     EXPECT_GE(buffers.triangleSegments.size(), 2u);
     EXPECT_DOUBLE_EQ(area(outer), drawnArea(buffers));
+}
+
+TEST(FillGenerator, SplitsOnlyPastTheLimit) {
+    for (const std::size_t count : {maxSegmentVertices - 1, maxSegmentVertices, maxSegmentVertices + 1, maxSegmentVertices + 2}) {
+        SCOPED_TRACE(count);
+        auto ring = comb(100, 400);
+        ring.resize(count - 3);
+        // Closed below the teeth, from wherever the cut left off.
+        ring.emplace_back(ring.back().x, static_cast<int16_t>(8000));
+        ring.emplace_back(static_cast<int16_t>(0), static_cast<int16_t>(8000));
+        ring.push_back(ring.front());
+        ASSERT_EQ(count, ring.size());
+
+        Buffers buffers;
+        buffers.add({ring});
+        buffers.add({square(200, 0, 100, false)});
+
+        EXPECT_DOUBLE_EQ(area(ring) + 100 * 100, drawnArea(buffers));
+        EXPECT_NEAR(perimeter(ring) + 400, drawnOutline(buffers), 0.01);
+        for (const auto& segment : buffers.lineSegments) EXPECT_LE(segment.vertexLength, maxSegmentVertices);
+        // Past the limit the fill's vertices are copies, at the end.
+        EXPECT_EQ(count > maxSegmentVertices, buffers.vertices.elements() > count + 5);
+    }
 }
